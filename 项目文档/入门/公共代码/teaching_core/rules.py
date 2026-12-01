@@ -1,4 +1,4 @@
-"""对齐工程默认阈值的纯规则。工程位置见拆解方案及源码对照验收。"""
+"""与工程默认阈值一致的共用规则，供项目例子复用，不连接外部服务。"""
 
 THRESHOLDS = dict(temp_warning=80.0, temp_critical=100.0, vibration_warning=5.0,
                   vibration_critical=8.0, current_warning=150.0, current_critical=200.0,
