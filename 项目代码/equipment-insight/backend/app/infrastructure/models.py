@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    CheckConstraint,
     UniqueConstraint,
     Uuid,
     text,
@@ -176,9 +177,20 @@ class ProcessingRecordRow(Base):
 
 class KnowledgePassageRow(RecordMixin, Base):
     __tablename__ = "knowledge_passages"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending_review', 'accepted', 'withdrawn')",
+            name="ck_knowledge_status",
+        ),
+    )
     model_key: Mapped[str] = mapped_column(String(80), index=True)
     title: Mapped[str] = mapped_column(String(160))
     body: Mapped[str] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(160))
     revision: Mapped[str] = mapped_column(String(40))
     actor: Mapped[str] = mapped_column(String(80))
+    # 新写入默认待审核。已有行由迁移补成 accepted，避免把旧资料突然藏起来。
+    status: Mapped[str] = mapped_column(String(30), default="pending_review")
+
+
+from app.infrastructure import business_models as business_models  # noqa: E402,F401

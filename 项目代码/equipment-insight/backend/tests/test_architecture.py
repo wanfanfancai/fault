@@ -82,6 +82,52 @@ def test_outbox_routes_small_references_to_isolated_workers(kind, name, queue, k
     )
 
 
+def test_business_sql_matches_the_menu_tables():
+    from pathlib import Path
+
+    from app.infrastructure.models import Base
+
+    names = (
+        "production_lines",
+        "equipment",
+        "equipment_channels",
+        "runtime_daily",
+        "repair_orders",
+        "inspection_records",
+        "inspection_items",
+        "maintenance_plans",
+        "maintenance_orders",
+        "spare_parts",
+        "spare_issues",
+        "production_orders",
+        "downtime_records",
+        "downtime_line_impacts",
+        "quality_holds",
+        "shift_handovers",
+        "shift_handover_items",
+        "knowledge_cases",
+    )
+    sql = Path(__file__).resolve().parents[1].joinpath("sql", "business_tables.sql").read_text(encoding="utf-8")
+    folded = sql.lower()
+    for name in names:
+        assert name in Base.metadata.tables
+        assert f"create table {name}" in folded
+
+
+def test_initial_migration_does_not_follow_later_models():
+    from pathlib import Path
+
+    versions = Path(__file__).resolve().parents[1].joinpath("app", "infrastructure", "migrations", "versions")
+    initial = (versions / "20261202_0001_initial.py").read_text(encoding="utf-8")
+    review = (versions / "20261202_0003_knowledge_review.py").read_text(encoding="utf-8")
+    assert "create_all" not in initial
+    assert "import Base" not in initial
+    assert "ck_knowledge_status" not in initial
+    assert "pending_review" not in initial
+    assert "knowledge_passages" in review
+    assert "pending_review" in review
+
+
 def test_graph_does_not_fabricate_analysis_without_a_bound_run():
     state = build_analysis_graph().invoke({"run_id": str(uuid4())})
     assert state.get("report_payload") is None

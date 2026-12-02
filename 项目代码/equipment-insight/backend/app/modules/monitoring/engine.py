@@ -1,6 +1,6 @@
 """规则监测。持续条件按采样条数累计，不把条数当成秒。不调用模型。"""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 from uuid import UUID
 
@@ -17,6 +17,8 @@ class CompiledRule:
 class MonitorState:
     count: int = 0
     good_count: int = 0
+    # 每条规则自己的连续条数。警告和严重不能共用同一个计数。
+    rule_counts: dict = field(default_factory=dict)
     active_event_id: str | None = None
     active_rule_id: str | None = None
     active_duration: int = 0
@@ -128,11 +130,18 @@ def evaluate(
     matching = [rule for rule in in_window if breaches(rule.draft, point.value)]
     if not matching:
         return _clear_or_recover(point, state)
-    counted = replace(state, count=state.count + 1, good_count=0)
-    ready = [rule for rule in matching if counted.count >= rule.draft.duration_count]
+    counts = dict(state.rule_counts)
+    matched_ids = {str(rule.id) for rule in matching}
+    for rule in in_window:
+        key = str(rule.id)
+        counts[key] = int(counts.get(key, 0)) + 1 if key in matched_ids else 0
+    ready = [rule for rule in matching if counts[str(rule.id)] >= rule.draft.duration_count]
     if not ready:
-        return Decision(state=counted, action="counting")
+        lead = max(matching, key=severity_key)
+        pending = replace(state, count=counts[str(lead.id)], good_count=0, rule_counts=counts)
+        return Decision(state=pending, action="counting")
     chosen = max(ready, key=severity_key)
+    counted = replace(state, count=counts[str(chosen.id)], good_count=0, rule_counts=counts)
     if state.active_event_id is None:
         return Decision(
             state=_arm(counted, chosen, now),
@@ -158,13 +167,13 @@ def evaluate(
 
 def _clear_or_recover(point: TelemetryPoint, state: MonitorState) -> Decision:
     if state.active_event_id is None:
-        return Decision(state=replace(state, count=0, good_count=0), action="cleared")
+        return Decision(state=replace(state, count=0, good_count=0, rule_counts={}), action="cleared")
     if not _recovered_value(state, point.value):
-        return Decision(state=replace(state, count=0), action="deadband")
+        return Decision(state=replace(state, count=0, rule_counts={}), action="deadband")
     good_count = state.good_count + 1
     needed = max(state.active_duration, 1)
     if good_count >= needed:
         return Decision(state=MonitorState(), action="recovered")
     return Decision(
-        state=replace(state, count=0, good_count=good_count), action="recovering"
+        state=replace(state, count=0, good_count=good_count, rule_counts={}), action="recovering"
     )

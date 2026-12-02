@@ -2,11 +2,11 @@ import secrets
 from dataclasses import dataclass
 from urllib.parse import unquote
 
-from fastapi import Header
+from fastapi import Depends, Header
 from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
-from app.core.errors import StorageUnavailable, Unauthorized
+from app.core.errors import Forbidden, StorageUnavailable, Unauthorized
 from app.infrastructure.database import get_session_factory
 
 
@@ -42,6 +42,17 @@ def require_actor(x_actor: str | None = Header(default=None)) -> Actor:
     if role is None:
         raise Unauthorized("请求头 X-Actor 不在已配置的人员里")
     return Actor(name=name, role=role)
+
+
+def require_roles(*allowed: str):
+    """按 MES_ACTORS 里的角色限制写操作。查询仍只要是已配置人员。"""
+
+    def dependency(actor: Actor = Depends(require_actor)) -> Actor:
+        if actor.role not in allowed:
+            raise Forbidden("当前身份不能执行这个操作")
+        return actor
+
+    return dependency
 
 
 def require_ingest(x_ingest_token: str | None = Header(default=None)):

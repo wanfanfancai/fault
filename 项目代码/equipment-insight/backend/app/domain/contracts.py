@@ -43,6 +43,9 @@ class AlertRuleDraft(Contract):
     recovery_threshold: float | None = Field(default=None, allow_inf_nan=False)
     duration_count: int = Field(ge=1)
     silence_seconds: int = Field(ge=0)
+    # 未接手超过这个秒数才升级通知。不填就不升级，避免给旧规则凭空加时限。
+    acknowledge_seconds: int | None = Field(default=None, ge=1)
+    escalation_post: str = Field(default="", max_length=80)
     effective_start: time | None = None
     effective_end: time | None = None
     enabled: bool = True

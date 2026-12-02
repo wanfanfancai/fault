@@ -2,7 +2,7 @@ from typing import Any, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.core.errors import ModelNotConfigured
+from app.core.errors import ModelNotConfigured, RetryableDependencyError
 from app.domain.contracts import AnalysisResult
 
 
@@ -15,6 +15,8 @@ class AnalysisState(TypedDict, total=False):
     validated_result: dict[str, Any]
     report_payload: dict[str, Any]
     error: str
+    error_code: str
+    review_required: bool
 
 
 class AnalysisSteps(Protocol):
@@ -44,15 +46,32 @@ class BoundSteps:
         self.model = model
 
     def collect(self, state):
-        return {"evidence": self.evidence, "event_id": self.evidence.get("event_id", state.get("event_id"))}
+        return {
+            "evidence": self.evidence,
+            "event_id": self.evidence.get("event_id", state.get("event_id")),
+        }
 
     def diagnose(self, state):
         try:
-            result = self.model.analyze(state["evidence"], state["evidence"].get("passages") or [])
+            result = self.model.analyze(
+                state["evidence"], state["evidence"].get("passages") or []
+            )
+        except RetryableDependencyError:
+            raise
         except ModelNotConfigured as error:
-            return {"error": str(error)}
+            return {
+                "error": str(error),
+                "error_code": "MODEL_NOT_CONFIGURED",
+                "review_required": True,
+            }
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            return {
+                "error": f"模型结果无法校验：{error}",
+                "error_code": "MODEL_RESULT_INVALID",
+                "review_required": True,
+            }
         except Exception as error:
-            return {"error": f"模型调用失败：{error}"}
+            return {"error": f"模型调用失败：{error}", "error_code": "MODEL_FAILED"}
         dumped = result.model_dump(mode="json")
         return {"hypotheses": dumped["hypotheses"], "draft": dumped}
 
@@ -60,12 +79,20 @@ class BoundSteps:
         result = AnalysisResult.model_validate(state["draft"])
         errors = validate_analysis(result, state["evidence"])
         if errors:
-            return {"error": "结果校验未通过：" + "；".join(errors)}
+            return {
+                "error": "结果校验未通过：" + "；".join(errors),
+                "error_code": "RESULT_INVALID",
+                "review_required": True,
+            }
         return {"validated_result": result.model_dump(mode="json")}
 
     def report(self, state):
         if not state.get("validated_result"):
-            return {"error": "没有通过校验的结果，不能写报告"}
+            return {
+                "error": "没有通过校验的结果，不能写报告",
+                "error_code": "RESULT_MISSING",
+                "review_required": True,
+            }
         return {"report_payload": state["validated_result"]}
 
 
@@ -81,6 +108,8 @@ def validate_analysis(result: AnalysisResult, evidence: dict) -> list[str]:
         if item.get("reference"):
             known.add(item["reference"])
     errors = []
+    if str(result.event_id) != str(evidence.get("event_id")):
+        errors.append("分析结果的事件编号与本次事件不一致")
     if not result.hypotheses and not result.uncertainties:
         errors.append("缺少假设或不确定性说明")
     for hypothesis in result.hypotheses:
@@ -88,7 +117,7 @@ def validate_analysis(result: AnalysisResult, evidence: dict) -> list[str]:
         if not refs and not hypothesis.missing_checks:
             errors.append("假设没有证据引用，也没有缺失项")
         for ref in refs:
-            if ref.reference not in known and ref.source not in known:
+            if ref.reference not in known:
                 errors.append(f"引用不在本次证据内：{ref.reference}")
     for suggestion in result.suggestions:
         if "关闭告警" in suggestion or "下发" in suggestion:

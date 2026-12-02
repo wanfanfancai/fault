@@ -8,6 +8,7 @@ services:
       POSTGRES_DB: equipment_insight
     ports: ["127.0.0.1:15432:5432"]
     volumes: ["insight_pg:/var/lib/postgresql/data"]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U insight -d equipment_insight"]
       interval: 5s
@@ -20,45 +21,75 @@ services:
       RABBITMQ_DEFAULT_PASS: ${MES_RABBITMQ_PASSWORD:-insight_dev}
     ports: ["127.0.0.1:5673:5672", "127.0.0.1:15673:15672"]
     volumes: ["insight_rabbit:/var/lib/rabbitmq"]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
       retries: 10
-  api:
+  migrate:
     build: ./backend
     environment: &backend_env
       MES_DATABASE_URL: postgresql+asyncpg://insight:${MES_POSTGRES_PASSWORD:-insight_dev}@postgres:5432/equipment_insight
       MES_BROKER_URL: amqp://insight:${MES_RABBITMQ_PASSWORD:-insight_dev}@rabbitmq:5672//
-    ports: ["127.0.0.1:${MES_API_PORT:-8001}:8000"]
+      MES_ACTORS: ${MES_ACTORS:-}
+      MES_INGEST_TOKEN: ${MES_INGEST_TOKEN:-}
+      MES_LLM_API_KEY: ${MES_LLM_API_KEY:-}
+      MES_LLM_BASE_URL: ${MES_LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      MES_LLM_MODEL: ${MES_LLM_MODEL:-qwen-plus}
+      MES_INFLUX_URL: ${MES_INFLUX_URL:-}
+      MES_INFLUX_TOKEN: ${MES_INFLUX_TOKEN:-}
+      MES_INFLUX_ORG: ${MES_INFLUX_ORG:-}
+      MES_INFLUX_BUCKET: ${MES_INFLUX_BUCKET:-}
+      MES_INFLUX_MEASUREMENT: ${MES_INFLUX_MEASUREMENT:-}
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
     depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    build: ./backend
+    environment: *backend_env
+    ports: ["127.0.0.1:${MES_API_PORT:-8001}:8000"]
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
   front:
     build: ./front
     ports: ["127.0.0.1:${MES_FRONT_PORT:-5180}:80"]
+    restart: unless-stopped
     depends_on: [api]
-  migrate:
-    profiles: [migrate]
+  outbox:
     build: ./backend
     environment: *backend_env
-    command: ["alembic", "upgrade", "head"]
+    command: ["python", "-m", "app.workers.outbox", "--run"]
+    restart: unless-stopped
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
   notification-worker:
-    profiles: [workers]
     build: ./backend
     environment: *backend_env
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "notifications", "--concurrency=2", "--loglevel=INFO", "--hostname=notifications@%h"]
+    restart: unless-stopped
     depends_on:
       rabbitmq: {condition: service_healthy}
   analysis-worker:
-    profiles: [workers]
     build: ./backend
     environment: *backend_env
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "analysis", "--concurrency=1", "--loglevel=INFO", "--hostname=analysis@%h"]
+    restart: unless-stopped
     depends_on:
       rabbitmq: {condition: service_healthy}
+  escalation:
+    build: ./backend
+    environment: *backend_env
+    command: ["python", "-m", "app.workers.escalation", "--run"]
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
 volumes:
   insight_pg:
   insight_rabbit:

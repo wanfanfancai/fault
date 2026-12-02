@@ -20,6 +20,11 @@ class Unauthorized(DomainError):
     code = "UNAUTHORIZED"
 
 
+class Forbidden(DomainError):
+    status = 403
+    code = "FORBIDDEN"
+
+
 class NotFound(DomainError):
     status = 404
     code = "NOT_FOUND"

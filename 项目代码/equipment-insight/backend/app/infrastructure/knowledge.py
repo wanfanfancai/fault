@@ -9,7 +9,10 @@ class KnowledgeAdapter:
         if not model_key:
             return []
         rows = session.scalars(
-            select(KnowledgePassageRow).where(KnowledgePassageRow.model_key == model_key)
+            select(KnowledgePassageRow).where(
+                KnowledgePassageRow.model_key == model_key,
+                KnowledgePassageRow.status == "accepted",
+            )
         ).all()
         if not symptoms:
             return []

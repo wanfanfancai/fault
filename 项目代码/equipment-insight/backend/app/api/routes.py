@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.deps import Actor, get_session, require_actor, require_ingest
+from app.api.deps import Actor, get_session, require_actor, require_ingest, require_roles
 from app.domain.contracts import (
     AlertRuleDraft,
     AnalysisRequest,
@@ -26,6 +26,8 @@ from app.modules.monitoring.pipeline import accept_point
 from app.modules.notifications.service import NotificationService
 
 router = APIRouter(prefix="/api/v1")
+supervisor = require_roles("supervisor")
+handler = require_roles("supervisor", "technician")
 rules = AlertingService()
 handling = HandlingService()
 analysis = AnalysisService()
@@ -69,7 +71,7 @@ def capabilities():
             {"name": "alerting", "label": "告警中心", "status": "implemented"},
             {"name": "notifications", "label": "消息通知", "status": "inbox", "gap": "短信和企业消息未配置时记失败"},
             {"name": "analysis", "label": "智能研判", "status": "implemented", "gap": "没有历史窗口或模型时不写报告"},
-            {"name": "knowledge", "label": "设备知识", "status": "implemented"},
+            {"name": "knowledge", "label": "设备知识", "status": "review", "gap": "未审核或已撤回的资料不会进入分析"},
             {"name": "handling", "label": "处置跟踪", "status": "implemented"},
         ],
     }
@@ -91,7 +93,7 @@ def list_rules(
 
 
 @router.post("/alert-rules", tags=["报警规则管理"])
-def create_rule(body: AlertRuleDraft, actor: Actor = Depends(require_actor), session: Session = Depends(get_session)):
+def create_rule(body: AlertRuleDraft, actor: Actor = Depends(supervisor), session: Session = Depends(get_session)):
     return rule_view(rules.create_rule(session, body, actor.name))
 
 
@@ -104,7 +106,7 @@ def get_rule(rule_id: UUID, _: Actor = Depends(require_actor), session: Session 
 def update_rule(
     rule_id: UUID,
     body: RuleUpdate,
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(supervisor),
     session: Session = Depends(get_session),
 ):
     row = rules.update_rule(session, rule_id, body.expected_version, body.rule, actor.name, "")
@@ -115,7 +117,7 @@ def update_rule(
 def disable_rule(
     rule_id: UUID,
     body: VersionedCommand,
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(supervisor),
     session: Session = Depends(get_session),
 ):
     return rule_view(rules.set_enabled(session, rule_id, body, actor.name, False))
@@ -125,7 +127,7 @@ def disable_rule(
 def enable_rule(
     rule_id: UUID,
     body: VersionedCommand,
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(supervisor),
     session: Session = Depends(get_session),
 ):
     return rule_view(rules.set_enabled(session, rule_id, body, actor.name, True))
@@ -135,7 +137,7 @@ def enable_rule(
 def delete_rule(
     rule_id: UUID,
     expected_version: int = Query(..., ge=1),
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(supervisor),
     session: Session = Depends(get_session),
 ):
     return rule_view(rules.archive_rule(session, rule_id, expected_version, actor.name))
@@ -160,7 +162,7 @@ def get_alert(event_id: UUID, _: Actor = Depends(require_actor), session: Sessio
 def acknowledge(
     event_id: UUID,
     body: VersionedCommand,
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(handler),
     session: Session = Depends(get_session),
 ):
     event = handling.acknowledge(session, event_id, body, actor.name)
@@ -171,7 +173,7 @@ def acknowledge(
 def feedback(
     event_id: UUID,
     body: ProcessingFeedback,
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(handler),
     session: Session = Depends(get_session),
 ):
     event = handling.feedback(session, event_id, body, actor.name, actor.role)
@@ -182,7 +184,7 @@ def feedback(
 def close(
     event_id: UUID,
     body: VersionedCommand,
-    actor: Actor = Depends(require_actor),
+    actor: Actor = Depends(handler),
     session: Session = Depends(get_session),
 ):
     event = handling.close(session, event_id, body, actor.name, datetime.now(UTC))
@@ -193,7 +195,7 @@ def close(
 def request_analysis(
     event_id: UUID,
     body: AnalysisRequest,
-    _: Actor = Depends(require_actor),
+    _: Actor = Depends(handler),
     session: Session = Depends(get_session),
 ):
     run = analysis.request(session, event_id, body, datetime.now(UTC))
@@ -231,6 +233,22 @@ def search_knowledge(
 
 
 @router.post("/knowledge", tags=["设备知识"])
-def add_knowledge(body: KnowledgeDraft, actor: Actor = Depends(require_actor), session: Session = Depends(get_session)):
+def add_knowledge(body: KnowledgeDraft, actor: Actor = Depends(supervisor), session: Session = Depends(get_session)):
     row = knowledge.add(session, body, actor.name)
-    return {"id": str(row.id), "model_key": row.model_key, "revision": row.revision}
+    return {"id": str(row.id), "model_key": row.model_key, "revision": row.revision, "status": row.status}
+
+
+@router.post("/knowledge/{passage_id}/accept", tags=["设备知识"])
+def accept_knowledge(
+    passage_id: UUID, actor: Actor = Depends(supervisor), session: Session = Depends(get_session)
+):
+    row = knowledge.review(session, passage_id, actor.name, "accepted")
+    return {"id": str(row.id), "status": row.status, "revision": row.revision}
+
+
+@router.post("/knowledge/{passage_id}/withdraw", tags=["设备知识"])
+def withdraw_knowledge(
+    passage_id: UUID, actor: Actor = Depends(supervisor), session: Session = Depends(get_session)
+):
+    row = knowledge.review(session, passage_id, actor.name, "withdrawn")
+    return {"id": str(row.id), "status": row.status, "revision": row.revision}

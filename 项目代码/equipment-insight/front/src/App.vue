@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from "vue";
 import { currentActor, saveActor } from "./api";
+import { menuGroups } from "./menu";
 
 const actor = ref(currentActor());
 
@@ -15,9 +16,10 @@ function keep() {
       <div class="brand">设备智察</div>
       <p>Equipment Insight</p>
       <nav>
-        <RouterLink to="/alert-rules">报警规则管理</RouterLink>
-        <RouterLink to="/alerts">报警记录管理</RouterLink>
-        <RouterLink to="/analysis-reports">智能研判报告</RouterLink>
+        <div v-for="group in menuGroups" :key="group.title" class="menu-group">
+          <div class="menu-title">{{ group.title }}</div>
+          <RouterLink v-for="item in group.items" :key="item.to" :to="item.to">{{ item.label }}</RouterLink>
+        </div>
       </nav>
     </aside>
     <main>

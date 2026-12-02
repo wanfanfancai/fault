@@ -4,7 +4,7 @@ import argparse
 import time
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.infrastructure.messaging.contracts import OutboxMessage, TaskKind
@@ -35,30 +35,74 @@ def dispatch_available(session: Session, publisher, now: datetime | None = None,
 def _publish_one(session: Session, row: OutboxEventRow, publisher, now: datetime, lease_seconds: int) -> bool:
     from uuid import uuid4
 
-    row.status = "PUBLISHING"
-    row.lease_token = uuid4()
-    row.lease_until = now + timedelta(seconds=lease_seconds)
-    row.attempts += 1
-    session.flush()
-    try:
-        publisher.publish(
-            OutboxMessage(outbox_id=row.id, kind=TaskKind(row.kind), reference_id=row.reference_id)
+    token = uuid4()
+    message = OutboxMessage(outbox_id=row.id, kind=TaskKind(row.kind), reference_id=row.reference_id)
+    claimed = session.execute(
+        update(OutboxEventRow)
+        .where(OutboxEventRow.id == row.id, _claimable(now))
+        .execution_options(synchronize_session=False)
+        .values(
+            status="PUBLISHING",
+            lease_token=token,
+            lease_until=now + timedelta(seconds=lease_seconds),
+            attempts=OutboxEventRow.attempts + 1,
         )
-    except Exception as error:
-        row.last_error = str(error)[:500]
-        row.lease_token = None
-        row.lease_until = None
-        if row.attempts >= MAX_ATTEMPTS:
-            row.status = "FAILED"
-        else:
-            row.status = "PENDING"
-            row.available_at = now + timedelta(seconds=min(60, 2**row.attempts))
+    )
+    if claimed.rowcount != 1:
         return False
-    row.status = "PUBLISHED"
-    row.published_at = now
-    row.lease_token = None
-    row.last_error = ""
+    # 先提交租约，另一个投递进程才能看见这一行已经被抢走。
+    session.commit()
+    session.expire(row)
+    try:
+        publisher.publish(message)
+    except Exception as error:
+        current = session.get(OutboxEventRow, message.outbox_id)
+        attempts = current.attempts if current is not None else MAX_ATTEMPTS
+        if attempts >= MAX_ATTEMPTS:
+            status = "FAILED"
+            available_at = current.available_at if current is not None else now
+        else:
+            status = "PENDING"
+            available_at = now + timedelta(seconds=min(60, 2**attempts))
+        _finish(
+            session,
+            row.id,
+            token,
+            status=status,
+            available_at=available_at,
+            lease_token=None,
+            lease_until=None,
+            last_error=str(error)[:500],
+        )
+        return False
+    _finish(
+        session,
+        row.id,
+        token,
+        status="PUBLISHED",
+        published_at=now,
+        lease_token=None,
+        last_error="",
+    )
     return True
+
+
+def _claimable(now: datetime):
+    return or_(
+        and_(OutboxEventRow.status == "PENDING", OutboxEventRow.available_at <= now),
+        and_(OutboxEventRow.status == "PUBLISHING", OutboxEventRow.lease_until < now),
+    )
+
+
+def _finish(session: Session, row_id, token, **values) -> None:
+    session.execute(
+        update(OutboxEventRow)
+        .where(OutboxEventRow.id == row_id, OutboxEventRow.lease_token == token)
+        .execution_options(synchronize_session=False)
+        .values(**values)
+    )
+    session.commit()
+    session.expire_all()
 
 
 def main():

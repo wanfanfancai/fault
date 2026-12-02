@@ -1,12 +1,14 @@
 """一次接入的本地事务：收据、监测状态、告警、通知与分析待办一起提交。"""
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.clock import as_utc
+from app.core.errors import Conflict
 from app.domain.contracts import AlertRuleDraft, TelemetryPoint
 from app.infrastructure.models import (
     AlertEventRow,
@@ -20,6 +22,8 @@ from app.infrastructure.models import (
 from app.modules.monitoring.engine import CompiledRule, Decision, MonitorState, evaluate
 
 ACTIVE = ("OPEN", "ACKNOWLEDGED", "IN_PROGRESS")
+# 设备时钟允许比接收时间快 5 分钟。再往后的测点不参与计数，也不能抬高水位。
+FUTURE_SKEW = timedelta(minutes=5)
 
 
 def accept_point(session: Session, point: TelemetryPoint, now: datetime) -> dict:
@@ -28,6 +32,9 @@ def accept_point(session: Session, point: TelemetryPoint, now: datetime) -> dict
     if point.quality.upper() != "GOOD":
         _save_receipt(session, point, "REJECTED")
         return {"accepted": True, "counted": False, "action": "rejected", "event_id": None}
+    if _is_future(point, now):
+        _save_receipt(session, point, "FUTURE")
+        return {"accepted": True, "counted": False, "action": "future", "event_id": None}
     if _is_late(session, point):
         _save_receipt(session, point, "LATE")
         return {"accepted": True, "counted": False, "action": "late", "event_id": None}
@@ -61,6 +68,10 @@ def _duplicate(session: Session, point: TelemetryPoint) -> bool:
     return found is not None
 
 
+def _is_future(point: TelemetryPoint, now: datetime) -> bool:
+    return as_utc(point.source_time) > as_utc(now) + FUTURE_SKEW
+
+
 def _is_late(session: Session, point: TelemetryPoint) -> bool:
     watermark = session.scalar(
         select(func.max(TelemetryReceiptRow.source_time)).where(
@@ -69,7 +80,8 @@ def _is_late(session: Session, point: TelemetryPoint) -> bool:
             TelemetryReceiptRow.disposition == "COUNTED",
         )
     )
-    return watermark is not None and as_utc(point.source_time) < as_utc(watermark)
+    # 同一时刻的另一条采样不算更新鲜，避免重复累计持续条数。
+    return watermark is not None and as_utc(point.source_time) <= as_utc(watermark)
 
 
 def _save_receipt(session: Session, point: TelemetryPoint, disposition: str):
@@ -90,6 +102,13 @@ def _save_receipt(session: Session, point: TelemetryPoint, disposition: str):
 
 
 def _load_rules(session: Session, point: TelemetryPoint) -> list[CompiledRule]:
+    from app.infrastructure.business_models import EquipmentRow
+
+    # 产品型号只认设备档案。测点里没有型号，也不能用调用方临时传的值。
+    model_key = session.scalar(
+        select(EquipmentRow.model_key).where(EquipmentRow.device_id == point.device_id)
+    )
+    product = (model_key or "").strip()
     rows = session.scalars(
         select(AlertRuleRow).where(
             AlertRuleRow.plant_id == point.plant_id,
@@ -101,6 +120,11 @@ def _load_rules(session: Session, point: TelemetryPoint) -> list[CompiledRule]:
     ).all()
     compiled = []
     for row in rows:
+        if row.device_id is None:
+            if not product or row.product_key != product:
+                continue
+        elif product and row.product_key != product:
+            continue
         compiled.append(CompiledRule(id=row.id, draft=AlertRuleDraft.model_validate(row.definition)))
     return compiled
 
@@ -126,6 +150,7 @@ def _load_state(session: Session, key: str) -> tuple[MonitorState, int]:
             active_threshold=payload.get("active_threshold"),
             active_recovery_threshold=payload.get("active_recovery_threshold"),
             silence_until=datetime.fromisoformat(silence) if silence else None,
+            rule_counts=dict(payload.get("rule_counts") or {}),
         ),
         row.version,
     )
@@ -142,14 +167,22 @@ def _save_state(session: Session, key: str, expected_version: int, state: Monito
         "active_threshold": state.active_threshold,
         "active_recovery_threshold": state.active_recovery_threshold,
         "silence_until": state.silence_until.isoformat() if state.silence_until else None,
+        "rule_counts": state.rule_counts,
     }
     if expected_version == 0:
         session.add(MonitoringStateRow(state_key=key, version=1, payload=payload))
-    else:
-        row = session.get(MonitoringStateRow, key)
-        row.version = expected_version + 1
-        row.payload = payload
-    session.flush()
+        try:
+            session.flush()
+        except IntegrityError as error:
+            raise Conflict("监测状态已被其他接入更新，请重试") from error
+        return
+    result = session.execute(
+        update(MonitoringStateRow)
+        .where(MonitoringStateRow.state_key == key, MonitoringStateRow.version == expected_version)
+        .values(version=expected_version + 1, payload=payload, updated_at=datetime.now(UTC))
+    )
+    if result.rowcount != 1:
+        raise Conflict("监测状态已被其他接入更新，请重试")
 
 
 def _apply(
