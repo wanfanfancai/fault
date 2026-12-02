@@ -35,7 +35,7 @@
 
 ## 本节边界
 
-configured布尔值仅表示课堂配置状态，不读取真实API Key，不声称完成DeepSeek网络验证。
+configured布尔值仅表示课堂配置状态，不读取真实API Key，不声称完成 Qwen 网络验证。
 
 ## 怎么运行
 

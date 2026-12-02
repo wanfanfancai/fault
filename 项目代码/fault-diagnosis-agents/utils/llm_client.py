@@ -1,4 +1,4 @@
-"""Shared LLM client for DeepSeek integration."""
+"""Shared LLM client for Qwen (DashScope OpenAI-compatible)."""
 
 from typing import Optional
 from langchain_openai import ChatOpenAI

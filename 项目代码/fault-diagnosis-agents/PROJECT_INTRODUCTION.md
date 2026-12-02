@@ -54,7 +54,7 @@
 │  │ Monitor  │→│ Diagnose │→│  Planner │→│  Report  │
 │  │  Agent   │  │   Agent  │  │  Agent   │  │   Agent  │
 │  └──────────┘  └──────────┘  └──────────┘  └──────────┘
-│  规则引擎兜底 + LLM 增强 (DeepSeek 可选)              │
+│  规则引擎兜底 + LLM 增强 (Qwen 可选)                 │
 └──────────────────────┬──────────────────────────────┘
                        │
 ┌──────────────────────▼──────────────────────────────┐
@@ -628,23 +628,15 @@ class MockDataEngine:
 **新增一个 Agent**：
 1. 在 `agents/` 下新建 `xxx_agent.py`，实现核心逻辑
 2. 在 `graph/workflow.py` 中添加新的节点函数
-3. 在 StateGraph 中添加节点和边
-
-因为 Agent 之间通过 State 解耦，新 Agent 只需要读取 State 中已有的数据，写入新的字段，不需要修改其他 Agent。
-
-### 10.2 LLM 的可扩展
-
-```python
-# 当前: DeepSeek
+# 当前: Qwen（通义千问）
 llm = ChatOpenAI(
-    model="deepseek-chat",
-    openai_api_key=settings.deepseek_api_key,
-    openai_api_base=settings.deepseek_base_url,
+    model=settings.qwen_model,  # qwen-plus
+    api_key=settings.qwen_api_key,
+    base_url=settings.qwen_base_url,
 )
+```
 
-# 切换到 GPT-4: 只改环境变量，不改代码
-# .env 中修改:
-# OPENAI_API_KEY=sk-xxx
+换模型只改 `QWEN_MODEL` 和 `QWEN_BASE_URL`。当前是百炼兼容接口上的 `qwen-plus`。
 # OPENAI_MODEL=gpt-4
 ```
 

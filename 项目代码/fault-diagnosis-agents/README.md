@@ -16,7 +16,7 @@
 - **Planner Agent**: 决策矩阵映射维修动作，估算成本和时间
 - **Report Agent**: 生成维修工单、风险报告、日报
 
-LLM 为可选增强层（DeepSeek Chat），未配置 Key 时自动降级为纯规则引擎。
+LLM 为可选增强层（Qwen，型号 qwen-plus），未配置 Key 时自动降级为纯规则引擎。
 
 ## 技术栈
 
