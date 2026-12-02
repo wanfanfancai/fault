@@ -62,34 +62,33 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph L0["访问层"]
-        direction LR
-        u1["班长"] ~~~ u2["维修工"] ~~~ u3["质检"] ~~~ u4["库管"]
+    subgraph A["打开页面：只读已提交的库"]
+        u["班长、维修工、质检、库管"] --> page["控制台"]
+        page --> old["灯、曲线、工单、放行、报告、交班\n读的是上一轮已经提交的结果"]
     end
-    subgraph L1["页面层"]
-        direction LR
-        fe["Vue 3 控制台"] ~~~ ec["ECharts 曲线"]
+    subgraph B["当场办理：办完就写入"]
+        hand["报工、首件抽检、校准、交班、工单状态"] --> now["这一下就提交\n下一轮诊断才能读到"]
     end
-    subgraph L2["接口层"]
-        api["FastAPI，一次诊断"]
+    subgraph C["点一次诊断"]
+        go["开始"] --> iot["向 IoT 平台取每台最新四路"]
+        iot --> load["从本库取出备件、未关工单、保养小时、在制、放行、校准"]
+        load --> mon["巡检：规则定级别"]
+        mon --> bad{"报错？"}
+        bad -->|是| stop["结束，库不变"]
+        bad -->|否| hit{"有越线？"}
+        hit -->|没有| settle["结算"]
+        hit -->|有| dia["诊断：规则定故障"] --> plan["规划：规则定动作"] --> rep["报告"] --> settle2["结算"]
+        mon --> words["qwen-plus 只写文字，失败改模板"]
+        dia --> words
+        plan --> words
+        rep --> words
+        settle --> calc["内存里算完，还不写库"]
+        settle2 --> calc
+        calc --> write["一次写入四路、故障、工单、报告、放行、损失、轨迹"]
+        write --> ok{"提交成功？"}
+        ok -->|成功| done["下次打开页面才看得见"]
+        ok -->|失败| stop
     end
-    subgraph L3["编排层：LangGraph，四个智能体，不互相调用"]
-        direction LR
-        m["巡检智能体\nMonitorAgent"] ~~~ d["诊断智能体\nDiagnoseAgent"] ~~~ p["规划智能体\nPlannerAgent"] ~~~ rp["报告智能体\nReportAgent"]
-    end
-    subgraph L3b["结算，不是智能体"]
-        s["settle_plant\n报错就结束；没有越线直接到这里；有越线才经过诊断、规划、报告"]
-    end
-    subgraph L4["判定层"]
-        direction LR
-        rule["规则：阈值、五种故障、维修动作、放行、备件"] ~~~ llm["qwen-plus 只写文字\n异常描述、诊断分析、维修步骤、报告正文\n失败改模板，不改规则结论"]
-    end
-    subgraph L5["数据层"]
-        direction LR
-        iot["厂里 IoT 平台\n设备实时四路"] ~~~ db["PostgreSQL\n传感器、工单、库存、放行、交班、流程"] ~~~ ext["厂里已有：计划、仓库、质量\n本系统不调用"]
-    end
-    L0 --> L1 --> L2 --> L3 --> L3b --> L4 --> L5
-    iot -->|最新四路| api
 ```
 
 | 层级 | 核心技术 | 用在哪里 | 为什么选它 |
