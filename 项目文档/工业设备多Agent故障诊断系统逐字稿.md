@@ -62,31 +62,34 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph A["打开页面：只读已提交的库"]
-        u["班长、维修工、质检、库管"] --> page["控制台"]
-        page --> old["曲线读 InfluxDB 的历史\n灯、工单、放行、报告、交班读 PostgreSQL"]
+    subgraph A["打开页面：只读"]
+        u["使用人\n班长、维修工、质检、库管"] --> page["页面\nVue 3 控制台"]
+        page --> curve["时序数据库 InfluxDB\n历史曲线"]
+        page --> view["业务数据库 PostgreSQL\n灯、工单、放行、报告、交班"]
     end
     subgraph B["当场办理：办完就写入"]
-        hand["报工、首件抽检、校准、交班、工单状态"] --> now["这一下就提交\n下一轮诊断才能读到"]
+        hand["页面操作\n报工、首件抽检、校准、交班、工单状态"] --> now["业务数据库 PostgreSQL\n这一下就提交"]
     end
     subgraph C["点一次诊断"]
-        go["开始"] --> iot["从 InfluxDB 取每台最新四路\n历史不搬进 PostgreSQL"]
-        iot --> load["从本库取出备件、未关工单、保养小时、在制、放行、校准"]
-        load --> mon["巡检：规则定级别"]
-        mon --> bad{"报错？"}
-        bad -->|是| stop["结束，库不变"]
-        bad -->|否| hit{"有越线？"}
-        hit -->|没有| settle["结算"]
-        hit -->|有| dia["诊断：规则定故障"] --> plan["规划：规则定动作"] --> rep["报告"] --> settle2["结算"]
-        mon --> words["qwen-plus 只写文字，失败改模板"]
+        go["页面操作\n点一次诊断"] --> iot["时序数据库 InfluxDB\n取每台最新四路"]
+        iot --> load["业务数据库 PostgreSQL\n读备件、未关工单、保养、在制、放行、校准"]
+        load --> mon["巡检智能体 MonitorAgent\n规则判断：正常、警告、严重"]
+        mon --> bad{"条件判断\n报错？"}
+        bad -->|是| stop["结束\n业务数据库 PostgreSQL 不写"]
+        bad -->|否| hit{"条件判断\n有越线？"}
+        hit -->|没有| settle["结算函数 settle_plant\n不是智能体"]
+        hit -->|有| dia["诊断智能体 DiagnoseAgent\n规则判断：五种故障"]
+        dia --> plan["规划智能体 PlannerAgent\n规则判断：维修动作"]
+        plan --> rep["报告智能体 ReportAgent\n规则判断：工单草稿"]
+        rep --> settle2["结算函数 settle_plant\n不是智能体"]
+        mon --> words["外部模型 qwen-plus\n只写文字，失败改模板"]
         dia --> words
         plan --> words
         rep --> words
-        settle --> calc["内存里算完，还不写库"]
-        settle2 --> calc
-        calc --> write["PostgreSQL 只写这一轮的四路、故障、工单、报告、放行、损失、轨迹"]
-        write --> ok{"提交成功？"}
-        ok -->|成功| done["下次打开页面才看得见"]
+        settle --> write["业务数据库 PostgreSQL\n写入这一轮结果"]
+        settle2 --> write
+        write --> ok{"条件判断\n提交成功？"}
+        ok -->|成功| done["页面下次打开才看得到"]
         ok -->|失败| stop
     end
 ```
