@@ -1,6 +1,0 @@
-langgraph>=1,<2
-fastapi>=0.110,<1
-pydantic>=2,<3
-httpx>=0.27,<1
-uvicorn>=0.29,<1
-SQLAlchemy>=2,<3
