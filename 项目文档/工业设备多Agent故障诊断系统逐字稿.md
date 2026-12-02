@@ -82,7 +82,7 @@ flowchart TB
     end
     subgraph L4["判定层"]
         direction LR
-        rule["规则：阈值、五种故障、维修动作、放行、备件"] ~~~ llm["qwen-plus 只写说明，失败改模板"]
+        rule["规则：阈值、五种故障、维修动作、放行、备件"] ~~~ llm["qwen-plus 只写文字\n异常描述、诊断分析、维修步骤、报告正文\n失败改模板，不改规则结论"]
     end
     subgraph L5["数据层"]
         direction LR
