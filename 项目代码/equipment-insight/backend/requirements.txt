@@ -1,0 +1,12 @@
+# 新骨架使用独立环境，完整传递依赖锁文件由 Cursor 补齐。
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+pydantic==2.13.5
+pydantic-settings==2.8.1
+SQLAlchemy[asyncio]==2.0.40
+asyncpg==0.30.0
+psycopg[binary]==3.2.9
+alembic==1.15.2
+celery==5.5.1
+httpx==0.28.1
+langgraph==0.3.31

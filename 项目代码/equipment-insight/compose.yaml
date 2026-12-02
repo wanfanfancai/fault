@@ -1,0 +1,64 @@
+name: equipment-insight
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: insight
+      POSTGRES_PASSWORD: ${MES_POSTGRES_PASSWORD:-insight_dev}
+      POSTGRES_DB: equipment_insight
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: ["insight_pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U insight -d equipment_insight"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: insight
+      RABBITMQ_DEFAULT_PASS: ${MES_RABBITMQ_PASSWORD:-insight_dev}
+    ports: ["127.0.0.1:5673:5672", "127.0.0.1:15673:15672"]
+    volumes: ["insight_rabbit:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  api:
+    build: ./backend
+    environment: &backend_env
+      MES_DATABASE_URL: postgresql+asyncpg://insight:${MES_POSTGRES_PASSWORD:-insight_dev}@postgres:5432/equipment_insight
+      MES_BROKER_URL: amqp://insight:${MES_RABBITMQ_PASSWORD:-insight_dev}@rabbitmq:5672//
+    ports: ["127.0.0.1:${MES_API_PORT:-8001}:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+  front:
+    build: ./front
+    ports: ["127.0.0.1:${MES_FRONT_PORT:-5180}:80"]
+    depends_on: [api]
+  migrate:
+    profiles: [migrate]
+    build: ./backend
+    environment: *backend_env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  notification-worker:
+    profiles: [workers]
+    build: ./backend
+    environment: *backend_env
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "notifications", "--concurrency=2", "--loglevel=INFO", "--hostname=notifications@%h"]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+  analysis-worker:
+    profiles: [workers]
+    build: ./backend
+    environment: *backend_env
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "analysis", "--concurrency=1", "--loglevel=INFO", "--hostname=analysis@%h"]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+volumes:
+  insight_pg:
+  insight_rabbit:

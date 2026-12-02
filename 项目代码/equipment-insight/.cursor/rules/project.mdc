@@ -1,0 +1,11 @@
+---
+description: 设备智察项目范围与模块约定
+alwaysApply: true
+---
+
+始终中文沟通。先阅读 README.md、ARCHITECTURE.md、CURSOR_HANDOFF.md。
+按 telemetry、monitoring、alerting、notifications、analysis、knowledge、handling 七模块开发。
+后台必须提供报警规则和报警记录管理。实时监测不等待模型，通知与分析分队列。
+Celery 执行、RabbitMQ 分发、PostgreSQL 保存事实；告警与 Outbox 同事务，消费者业务幂等。
+未实现功能明确失败；不伪造业务成功，不把告警恢复、人员接手、报告完成混成一个状态。
+不修改相邻旧项目，不加入自动维修、备件库存、派工或 PLC 控制。
